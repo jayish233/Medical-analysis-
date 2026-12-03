@@ -21,7 +21,7 @@ export function formatDateTime(iso: string): string {
   }).format(date);
 }
 
-export function ageFromDob(dob: string | null, now = new Date("2026-12-01")): number | null {
+export function ageFromDob(dob: string | null, now = new Date()): number | null {
   if (!dob) return null;
   const born = new Date(dob);
   if (Number.isNaN(born.getTime())) return null;
