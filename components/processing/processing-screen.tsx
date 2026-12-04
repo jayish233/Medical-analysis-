@@ -23,10 +23,11 @@ export function ProcessingScreen({
       return () => window.clearTimeout(timeout);
     }
     const timeout = window.setTimeout(() => {
-      void pollProcessingStatus(profileId, tick + 1).then((next) => {
-        setStatus(next);
-        setTick((current) => current + 1);
-      });
+      // A failed poll must not stop the loop, so the tick advances either way.
+      void pollProcessingStatus(profileId, tick + 1)
+        .then(setStatus)
+        .catch(() => undefined)
+        .finally(() => setTick((current) => current + 1));
     }, 700);
     return () => window.clearTimeout(timeout);
   }, [profileId, router, status.ready, tick]);
@@ -35,6 +36,14 @@ export function ProcessingScreen({
     <main className="mx-auto max-w-[1080px] px-4 py-10 md:px-6">
       <h1 className="font-display text-[44px] leading-none font-normal">Reading the documents</h1>
       <p className="mt-2 mb-8 text-ink-muted">Each file is read on its own. A page we can&apos;t read won&apos;t block the others.</p>
+      {status.documents.length === 0 && !status.consolidating && !status.ready ? (
+        <p className="text-ink-muted">
+          No documents have been uploaded for this person yet.{" "}
+          <a href={`/profiles/${profileId}/upload`} className="font-medium text-primary underline">
+            Add documents
+          </a>
+        </p>
+      ) : null}
       <ul className="flex flex-col gap-3">
         {status.documents.map((document) => (
           <li

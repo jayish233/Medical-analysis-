@@ -5,6 +5,7 @@ import { extractDocument } from "@/lib/ai/extract";
 import { currentUser, findOwnedProfile } from "@/lib/authz";
 import { db } from "@/lib/db";
 import { documents, profiles } from "@/lib/db/schema";
+import { errorLabel } from "@/lib/log";
 import { MAX_UPLOAD_BYTES, sniffFile, storeFile } from "@/lib/storage";
 
 // Extraction runs in after() and shares this budget.
@@ -50,7 +51,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "Daily upload limit reached. Try again tomorrow." }, { status: 429 });
   }
 
-  const blobPathname = await storeFile(profileId, bytes, detected.mimeType);
+  let blobPathname: string;
+  try {
+    blobPathname = await storeFile(profileId, bytes, detected.mimeType);
+  } catch (error) {
+    console.error(JSON.stringify({ event: "upload_store_failed", profileId, error: errorLabel(error) }));
+    return Response.json({ error: "We couldn't save the file to storage. Please try again later." }, { status: 503 });
+  }
   const [doc] = await db
     .insert(documents)
     .values({

@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Suspense } from "react";
@@ -149,7 +150,9 @@ function EmptyPeople() {
       </p>
       <form
         action={async () => {
+          "use server";
           await restoreSampleProfiles();
+          revalidatePath("/dashboard");
         }}
         className="mt-6"
       >

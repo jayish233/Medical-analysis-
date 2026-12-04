@@ -41,6 +41,12 @@ This report documents API leakage, security issues, and bugs found in the MediBr
 **Impact:** Potential security concern if the file is ever imported on the client; inconsistent with codebase patterns.
 **Fix:** Add `import "server-only"` at the top of the file.
 
+### 7. `BLOB_READ_WRITE_TOKEN` missing from `.env.local`
+**File:** `.env.local` / `.env.example`
+**Issue:** The `.env.local` file references `BLOB_STORE_ID` but does not include `BLOB_READ_WRITE_TOKEN`, which is required for Vercel Blob operations. The `storeFile` function in `lib/storage.ts:34` calls `put` from `@vercel/blob` which needs this token. Additionally, Vercel project OIDC must be enabled for the "development" environment.
+**Impact:** File uploads (prescriptions, lab reports, etc.) fail entirely; users cannot upload documents.
+**Fix:** Add `BLOB_READ_WRITE_TOKEN=` to `.env.local` with the token from the Vercel dashboard, and configure OIDC in the Vercel project settings for the development environment.
+
 ## API Leakage / Security
 
 ### 1. `getErSnapshot` token validation overly permissive
@@ -65,5 +71,6 @@ This report documents API leakage, security issues, and bugs found in the MediBr
 The most significant bugs are:
 1. **`deleteProfile` file deletion failure** — can cause data loss (files deleted from storage but profile remains, or vice versa)
 2. **`ageFromDob` hardcoded date** — produces incorrect ages in the UI
+3. **Vercel Blob OIDC not configured for development environment** — file uploads fail with "OIDC is enabled for this project, but not for the 'development' environment" error (see `lib/storage.ts:34`). The `BLOB_READ_WRITE_TOKEN` is required but may not be set, and Vercel project OIDC settings need the development environment configured.
 
 The API leakage issues are mostly by design (share token structure, public app origin) and don't represent actual security vulnerabilities given the cryptographic strength of the tokens used.

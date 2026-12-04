@@ -4,35 +4,24 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { JAYISH_PROFILE_ID } from "@/lib/fixtures/rajesh";
-
 type LocalFile = {
   id: string;
+  file: File;
   name: string;
   preview: string;
   blurry: boolean;
   size: string;
 };
 
-const seeded: LocalFile[] = [
-  { id: "1", name: "nair-rx.jpg", preview: "Rx\nT. Ecosprin 75 — OD\nT. Clopilet 75 — OD", blurry: false, size: "1.8 MB" },
-  { id: "2", name: "singh-rx.jpg", preview: "Rx\nCap Omez 20 mg\nonce daily", blurry: false, size: "1.4 MB" },
-  { id: "3", name: "srl-lab.jpg", preview: "LAB REPORT\nHbA1c 7.8 %\nBlood group B+", blurry: false, size: "860 KB" },
-  { id: "4", name: "discharge.pdf", preview: "Discharge\nCoronary stent\n2021", blurry: false, size: "2.1 MB" },
-  { id: "5", name: "echo.jpg", preview: "Echo\nEF 55 %", blurry: false, size: "1.1 MB" },
-  { id: "6", name: "old-rx.jpg", preview: "T. Metformin\n500 — BD", blurry: true, size: "2.4 MB" },
-  { id: "7", name: "blood-card.jpg", preview: "Blood group\nO positive\n2009", blurry: false, size: "640 KB" },
-  { id: "8", name: "notes.jpg", preview: "Review after\n1 month", blurry: false, size: "720 KB" },
-];
-
 export function UploadScreen({ profileId, name }: { profileId: string; name: string }) {
   const router = useRouter();
   const cameraRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
-  const seededStart = profileId === JAYISH_PROFILE_ID ? [] : seeded;
-  const [files, setFiles] = useState<LocalFile[]>(seededStart);
-  const [voiceSeconds, setVoiceSeconds] = useState(profileId === JAYISH_PROFILE_ID ? 0 : 12);
+  const [files, setFiles] = useState<LocalFile[]>([]);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceNote, setVoiceNote] = useState<File | null>(null);
   const [recording, setRecording] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const recorder = useRef<{ stop: () => void } | null>(null);
 
@@ -57,7 +46,8 @@ export function UploadScreen({ profileId, name }: { profileId: string; name: str
       }
       const blurry = await looksPoor(file);
       next.push({
-        id: `${file.name}-${file.size}-${next.length}`,
+        id: crypto.randomUUID(),
+        file,
         name: file.name,
         preview: file.type.startsWith("image/") ? file.name : "PDF",
         blurry,
@@ -79,26 +69,64 @@ export function UploadScreen({ profileId, name }: { profileId: string; name: str
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const media = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      media.ondataavailable = (event) => chunks.push(event.data);
+      media.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const type = media.mimeType || "audio/webm";
+        const extension = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : "webm";
+        setVoiceNote(new File(chunks, `voice-note.${extension}`, { type }));
+      };
       const started = Date.now();
+      media.start();
+      setVoiceNote(null);
       setRecording(true);
       const timer = window.setInterval(() => {
         const seconds = Math.min(120, Math.round((Date.now() - started) / 1000));
         setVoiceSeconds(seconds);
-        if (seconds >= 120) {
-          window.clearInterval(timer);
-          stream.getTracks().forEach((track) => track.stop());
-          setRecording(false);
-        }
+        if (seconds >= 120) recorder.current?.stop();
       }, 250);
       recorder.current = {
         stop: () => {
           window.clearInterval(timer);
-          stream.getTracks().forEach((track) => track.stop());
+          if (media.state !== "inactive") media.stop();
+          setRecording(false);
         },
       };
     } catch {
       setError("We couldn't use the microphone.");
     }
+  }
+
+  /** One file per request, as the API expects; continues to processing if any upload succeeded. */
+  async function submit() {
+    const toSend = [...files.map((item) => item.file), ...(voiceNote ? [voiceNote] : [])];
+    if (toSend.length === 0) return;
+    setUploading(true);
+    setError(null);
+    const results = await Promise.all(
+      toSend.map(async (file) => {
+        const body = new FormData();
+        body.set("profileId", profileId);
+        body.set("file", file);
+        try {
+          const response = await fetch("/api/documents", { method: "POST", body });
+          if (response.ok) return null;
+          const data = (await response.json().catch(() => null)) as { error?: string } | null;
+          return data?.error ?? `${file.name} couldn't be uploaded.`;
+        } catch {
+          return `${file.name} couldn't be uploaded. Check your connection.`;
+        }
+      }),
+    );
+    const failures = results.filter((result): result is string => result !== null);
+    if (failures.length < toSend.length) {
+      router.push(`/profiles/${profileId}/processing`);
+      return;
+    }
+    setUploading(false);
+    setError(failures.join(" "));
   }
 
   const first = name.split(" ")[0];
@@ -212,11 +240,11 @@ export function UploadScreen({ profileId, name }: { profileId: string; name: str
           <p className="flex-1 text-sm text-ink-muted">
             <b className="text-ink">{files.length} files</b>
             {" · "}
-            {voiceSeconds > 0 ? "1 voice note" : "no voice note"}
+            {recording ? "recording voice note…" : voiceNote ? "1 voice note" : "no voice note"}
             {summary ? ` · ${summary}` : ""}
           </p>
-          <Button disabled={files.length === 0 && voiceSeconds === 0} onClick={() => router.push(`/profiles/${profileId}/processing`)}>
-            Read my documents →
+          <Button disabled={uploading || recording || (files.length === 0 && !voiceNote)} onClick={() => void submit()}>
+            {uploading ? "Uploading…" : "Read my documents →"}
           </Button>
         </div>
       </div>
